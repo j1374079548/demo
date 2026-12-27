@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>智能大屏报告系统 · 功能模块设计</title>
+<style>
+  :root {
+    --bg: #ffffff; --card: #f7f7f8; --muted: #f0f0f2; --border: #d9d9de;
+    --fg: #1c1c1e; --fg2: #6e6e73;
+    --blue-bg: #eaf2fd; --blue-bd: #7aa7e0; --blue-fg: #1d4f91;
+    --teal-bg: #e6f5f4; --teal-bd: #5fb3ad; --teal-fg: #116b64;
+    --purple-bg: #f1edfa; --purple-bd: #9a86d6; --purple-fg: #4a3585;
+    --amber-bg: #fdf3e3; --amber-bd: #d9a94f; --amber-fg: #7d5410;
+    --line: #8a8a90;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #141416; --card: #1e1e22; --muted: #26262b; --border: #3a3a41;
+      --fg: #ececf0; --fg2: #9a9aa2;
+      --blue-bg: #1a2a44; --blue-bd: #3f6699; --blue-fg: #a9c6ee;
+      --teal-bg: #14302e; --teal-bd: #3d7a75; --teal-fg: #93cfc9;
+      --purple-bg: #261f3d; --purple-bd: #64539e; --purple-fg: #c3b4ef;
+      --amber-bg: #382a12; --amber-bd: #8a6a2c; --amber-fg: #e8c888;
+      --line: #8a8a90;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg);
+         font-family: -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+         font-size: 14px; line-height: 1.6; padding: 40px 24px 80px; }
+  .wrap { max-width: 860px; margin: 0 auto; }
+  h1 { font-size: 22px; font-weight: 600; margin: 0 0 4px; }
+  .sub { color: var(--fg2); font-size: 13px; margin-bottom: 36px; }
+  h2 { font-size: 17px; font-weight: 600; margin: 48px 0 8px; }
+  h3 { font-size: 14px; font-weight: 600; margin: 24px 0 6px; }
+  p { color: var(--fg2); margin: 6px 0; }
+  .tier { display: flex; gap: 12px; margin: 0; }
+  .tier + .tier { margin-top: 26px; position: relative; }
+  .tier + .tier::before {
+    content: "↓"; position: absolute; top: -26px; left: 50%;
+    transform: translateX(-50%); color: var(--fg2); font-size: 14px;
+  }
+  .node { flex: 1; border-radius: 10px; padding: 12px 14px; border: 1px solid; min-height: 64px; }
+  .node b { display: block; font-weight: 600; font-size: 13.5px; margin-bottom: 3px; }
+  .node span { font-size: 12px; color: inherit; opacity: .78; display: block; line-height: 1.5; }
+  .blue   { background: var(--blue-bg);   border-color: var(--blue-bd);   color: var(--blue-fg); }
+  .teal   { background: var(--teal-bg);   border-color: var(--teal-bd);   color: var(--teal-fg); }
+  .purple { background: var(--purple-bg); border-color: var(--purple-bd); color: var(--purple-fg); }
+  .amber  { background: var(--amber-bg);  border-color: var(--amber-bd);  color: var(--amber-fg); }
+  .neutral{ background: var(--card);      border-color: var(--border);    color: var(--fg); }
+  .tier-label { font-size: 13px; font-weight: 600; color: var(--fg); margin-bottom: 8px; }
+  .designer { border: 1px solid var(--border); border-radius: 16px; background: var(--card); padding: 18px; margin-top: 12px; }
+  .cols { display: flex; gap: 12px; }
+  .col { flex: 1; background: var(--muted); border: 1px solid var(--border); border-radius: 10px; padding: 12px; }
+  .col h4 { margin: 0 0 8px; font-size: 13.5px; font-weight: 600; }
+  .col ul { margin: 0; padding-left: 16px; color: var(--fg2); font-size: 12.5px; }
+  .col li { margin: 3px 0; }
+  .toolbar { margin-top: 14px; border-radius: 10px; background: var(--teal-bg); border: 1px solid var(--teal-bd);
+             color: var(--teal-fg); padding: 10px 14px; font-size: 12.5px; text-align: center; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 10px; }
+  th, td { border: 1px solid var(--border); padding: 8px 10px; text-align: left; }
+  th { background: var(--muted); font-weight: 600; }
+  td { color: var(--fg2); }
+  td:first-child { color: var(--fg); font-weight: 600; }
+  ol.ai { padding-left: 20px; }
+  ol.ai li { margin: 10px 0; color: var(--fg2); }
+  ol.ai b { color: var(--fg); }
+  .phases { display: flex; gap: 12px; margin-top: 16px; }
+  .phase { flex: 1; border-radius: 10px; border: 1px solid; padding: 12px; }
+  .phase b { display: block; font-weight: 600; margin-bottom: 6px; font-size: 13.5px; }
+  .phase span { font-size: 12px; display: block; line-height: 1.7; opacity: .85; }
+  .note { background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+          padding: 16px 18px; margin-top: 20px; }
+  .note p { color: var(--fg2); font-size: 13px; }
+  .note b { color: var(--fg); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>智能大屏报告系统 · 功能模块设计</h1>
+  <div class="sub">基于积木大屏导出 JSON（香山公园客流大屏，103 个组件）的逆向分析 · 2026-12-26</div>
+
+  <h2>一、总体架构</h2>
+  <p>核心是「设计器 + 数据引擎 + 渲染运行时 + 管理平台」四大块，按三层组织：</p>
+
+  <div class="tier-label">接入层（三类用户入口）</div>
+  <div class="tier">
+    <div class="node blue"><b>大屏设计器</b><span>拖拽编辑，产出页面 JSON</span></div>
+    <div class="node blue"><b>播放器 / 运行时</b><span>渲染、发布、自适应缩放</span></div>
+    <div class="node blue"><b>管理后台</b><span>数据源、权限、模板管理</span></div>
+  </div>
+  <div class="tier-label" style="margin-top:20px">服务层（后端能力）</div>
+  <div class="tier">
+    <div class="node teal"><b>页面 / 组件服务</b><span>onl_drag 页面表</span><span>onl_drag_comps 组件表</span></div>
+    <div class="node teal"><b>数据集引擎</b><span>SQL / API / 静态数据</span><span>轮询刷新、缓存</span></div>
+    <div class="node amber"><b>智能服务</b><span>AI 生成大屏布局</span><span>智能问数、AI 解读</span></div>
+    <div class="node teal"><b>权限 / 租户</b><span>角色、分享链接</span><span>访问审计</span></div>
+  </div>
+  <div class="tier-label" style="margin-top:20px">数据层</div>
+  <div class="tier">
+    <div class="node blue"><b>元数据库</b><span>大屏/组件/数据集定义</span></div>
+    <div class="node blue"><b>业务数据源</b><span>MySQL / PG / HTTP API / Excel</span></div>
+    <div class="node blue"><b>对象存储</b><span>图片、图标、封面</span></div>
+  </div>
+  <div class="note" style="margin-top:16px">
+    <p><b>贯穿能力：</b>导入导出 JSON（格式与积木导出兼容）· 日志审计 · 消息推送（阈值告警）</p>
+    <p><b>要点：</b>页面/组件服务直接采用积木的两表模型——一张页面表存画布配置（尺寸、背景、主题），一张组件表存每个组件的 config（位置尺寸 + 样式 + 图表 option + 数据/交互配置）。该模型已被验证能表达 1920×1080 大屏上的 103 个组件。</p>
+  </div>
+
+  <h2>二、设计器内部模块</h2>
+  <p>交互复杂度最高的模块，典型三栏布局 + 顶部工具栏：</p>
+  <div class="designer">
+    <div class="cols">
+      <div class="col">
+        <h4>① 组件库面板</h4>
+        <ul>
+          <li>基础：文本 / 图片 / 边框 / 装饰</li>
+          <li>图表：ECharts / AntV 封装</li>
+          <li>地图：飞线 / 散点 / 热力</li>
+          <li>表格：滚动榜单</li>
+          <li>控件：时间 / 下拉 / Tab</li>
+          <li>自定义组件注册扩展机制</li>
+        </ul>
+      </div>
+      <div class="col">
+        <h4>② 画布引擎（核心）</h4>
+        <ul>
+          <li>自由拖拽 + 网格吸附</li>
+          <li>对齐线、等距分布</li>
+          <li>图层管理 z-index / 分组</li>
+          <li>框选、锁定、显隐</li>
+          <li>撤销重做、快捷键</li>
+          <li>缩放标尺（1920×1080 基准）</li>
+        </ul>
+      </div>
+      <div class="col">
+        <h4>③ 属性面板</h4>
+        <ul>
+          <li><b>样式：</b>颜色 / 边框 / 背景 / 渐变</li>
+          <li><b>图表：</b>ECharts option 可视化配置</li>
+          <li><b>数据：</b>数据类型 / 字段映射</li>
+          <li><b>交互：</b>弹窗 / 跳转 / 联动 / 钻取</li>
+          <li>位置尺寸精确输入</li>
+        </ul>
+      </div>
+    </div>
+    <div class="toolbar">顶部工具栏：保存 · 预览 · 发布 · 模板 · 导入导出 · 主题切换 · AI 助手入口</div>
+  </div>
+
+  <p>组件的 config 建议照搬积木的四段式结构（已被大屏场景验证）：</p>
+  <table>
+    <tr><th>config 分区</th><th>内容</th><th>对应交互</th></tr>
+    <tr><td>位置尺寸</td><td>w / h / x / y、旋转、层级</td><td>画布拖拽 + 右侧精调</td></tr>
+    <tr><td>样式</td><td>颜色、边框、背景、渐变</td><td>属性面板 · 样式区</td></tr>
+    <tr><td>图表 option</td><td>ECharts 配置（geo、visualMap…）</td><td>属性面板 · 图表区</td></tr>
+    <tr><td>数据 + 交互</td><td>dataType、chartData、dataMapping、actionConfig、linkageConfig</td><td>属性面板 · 数据/交互区</td></tr>
+  </table>
+  <p style="margin-top:8px">组件库关键决策：图表直接封一层 ECharts/AntV（积木的 JCommon / JFlyLineMap 的 config 就是原生 ECharts option），不自研渲染；扩展点做「自定义组件注册」机制。</p>
+
+  <h2>三、智能化模块（差异化机会）</h2>
+  <ol class="ai">
+    <li><b>AI 生成大屏：</b>输入业务主题 + 数据字段 → LLM 输出布局方案 + 组件选型 + 配色主题 → 直接落到页面/组件表，设计器里微调。技术上把「组件类型 + config 模板」做成 LLM 可调用的工具集。</li>
+    <li><b>智能问数（ChatBI）：</b>自然语言 → SQL/数据集 → 自动选图表渲染。积木对此功能收费，是明确的竞争空档。</li>
+    <li><b>AI 文字解读：</b>图表旁挂「AI 结论」，定时跑异动归因（如"今日客流较昨日 +12%，主因周末效应"），大屏自动刷新。</li>
+    <li><b>智能预警订阅：</b>阈值 / 环比突变 → 推送（企业微信 / 钉钉 / 邮件）→ 点击跳转大屏。</li>
+  </ol>
+
+  <h2>四、分期落地路线</h2>
+  <div class="phases">
+    <div class="phase blue"><b>P1 · MVP</b>
+      <span>画布拖拽引擎</span><span>基础组件 + 静态数据</span><span>页面/组件存储模型</span><span>预览渲染 + 缩放适配</span>
+    </div>
+    <div class="phase teal"><b>P2 · 数据</b>
+      <span>数据源 / 数据集管理</span><span>SQL / API 数据绑定</span><span>轮询刷新与缓存</span><span>组件联动 / 钻取 / 弹窗</span>
+    </div>
+    <div class="phase purple"><b>P3 · 平台</b>
+      <span>发布 / 分享链接</span><span>权限角色 / 租户</span><span>模板市场</span><span>导入导出</span>
+    </div>
+    <div class="phase amber"><b>P4 · 智能</b>
+      <span>AI 生成大屏</span><span>智能问数 ChatBI</span><span>AI 文字解读</span><span>预警订阅推送</span>
+    </div>
+  </div>
+
+  <div class="note">
+    <p><b>技术选型参考：</b>前端 Vue3 / React + 画布自研（或 vue-draggable 生态）；图表 ECharts 封装；后端 Spring Boot（对齐积木生态）或 Node / Python；存储 MySQL 两张主表 + OSS。</p>
+    <p><b>风险提示：</b>P1 的画布引擎约占全部工作量 40%，是最大风险点。赶工期可降级为栅格布局（类 Grafana dashboard），工作量砍 60%、覆盖 80% 场景。三档降级：自由画布 → 栅格布局 → 模板填充。</p>
+    <p><b>兼容红利：</b>数据模型照抄积木两表结构，意味着手上这份香山公园大屏 JSON 可以直接导入自研系统，天然获得真实测试数据。</p>
+  </div>
+</div>
+</body>
+</html>
