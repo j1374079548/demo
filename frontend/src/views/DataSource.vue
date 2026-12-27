@@ -11,7 +11,7 @@
             <i class="q-mark">？</i>
           </el-tooltip>
         </h4>
-        <div class="ds-meta"><span>● 可用</span><span>已接入 {{ countByType('api') }} 个数据集</span>
+        <div class="ds-meta"><span>已接入 {{ countByType('api') }} 个数据集</span>
           <el-button link type="primary" @click="apiDlg = true">＋ 新增</el-button></div>
       </div>
       <div class="ds-card stagger" v-glow style="animation-delay:.08s">
@@ -21,7 +21,7 @@
             <i class="q-mark">？</i>
           </el-tooltip>
         </h4>
-        <div class="ds-meta"><span>● 可用</span><span>已接入 {{ countByType('db') }} 个数据集</span>
+        <div class="ds-meta"><span>已接入 {{ countByType('db') }} 个数据集</span>
           <el-button link type="primary" @click="dbDlg = true">＋ 新增</el-button></div>
       </div>
       <div class="ds-card stagger" v-glow style="animation-delay:.16s">
@@ -31,7 +31,7 @@
             <i class="q-mark">？</i>
           </el-tooltip>
         </h4>
-        <div class="ds-meta"><span>● 可用</span><span>已接入 {{ countByType('file') }} 个数据集</span>
+        <div class="ds-meta"><span>已接入 {{ countByType('file') }} 个数据集</span>
           <el-button link type="primary" @click="fileDlg = true">＋ 新增</el-button></div>
       </div>
     </div>
@@ -82,7 +82,7 @@
             <span style="width:90px"><span class="ds-badge" :class="row.sourceType || 'file'">{{ typeLabel(row.sourceType) }}</span></span>
             <span class="td-src" style="flex:1" :title="row.sourceDesc || row.sourceName || ''">{{ row.sourceDesc || row.sourceName || '—' }}</span>
             <span style="width:64px">{{ (row.fields || []).length }}</span>
-            <span style="width:90px;color:#6fd88f">● 已接入</span>
+            <span style="width:90px" :style="{ color: statusColor(row) }" :title="statusTip(row)">● {{ statusOf(row) }}</span>
             <span style="width:200px" class="td-ops">
               <el-button link type="primary" size="small" @click="openEdit(row)">编辑</el-button>
               <el-button link type="primary" size="small" @click="openPreview(row)">预览</el-button>
@@ -170,7 +170,7 @@
         <span class="mhint-inline">数组节点</span></div>
       <div class="mrow"><label>超时 / 重试</label><el-input v-model="apiForm.timeout" placeholder="5s / 3 次" /></div>
       <div class="mrow">
-        <el-button @click="testApi">测试连接</el-button>
+        <el-button :loading="apiTesting" @click="testApi">测试连接</el-button>
         <div class="test-res" :class="apiTest.ok ? 'ok' : 'wait'" v-if="apiTest.text" v-html="apiTest.text" />
       </div>
       <template #footer>
@@ -200,7 +200,7 @@
         <el-select v-model="dbForm.pool" style="flex:1">
           <el-option v-for="p in [5, 10, 20, 50]" :key="p" :label="String(p)" :value="p" /></el-select></div>
       <div class="mrow">
-        <el-button @click="testDb">测试连接</el-button>
+        <el-button :loading="dbTesting" @click="testDb">测试连接</el-button>
         <div class="test-res" :class="dbTest.ok ? 'ok' : 'wait'" v-if="dbTest.text" v-html="dbTest.text" />
       </div>
       <template #footer>
@@ -210,15 +210,16 @@
     </el-dialog>
 
     <!-- ============ 弹窗三：离线导入 ============ -->
+    <input ref="fileInput" type="file" accept=".csv,.xlsx,.json" style="display:none" @change="onFileChosen" />
     <el-dialog v-model="fileDlg" :title="editing ? '编辑导入数据源' : '离线导入数据'" width="620px" :close-on-click-modal="false" @closed="closeEdit">
       <div class="mrow"><label>数据集名称</label><el-input v-model="fileForm.name" placeholder="导入后的数据集名称，如：12月票务明细" /></div>
       <div class="mrow"><label>选择文件</label>
-        <el-input v-model="fileForm.path" readonly placeholder="点击右侧按钮选择文件（.xlsx / .csv / .json，单文件 ≤ 200MB）" style="flex:1" />
-        <el-button style="margin-left:8px" @click="pickFile">选择文件</el-button></div>
+        <el-input v-model="fileForm.path" readonly placeholder="点击右侧按钮选择本地文件（.xlsx / .csv / .json，单文件 ≤ 200MB）" style="flex:1" />
+        <el-button style="margin-left:8px" :loading="fileParsing" @click="pickFile">{{ fileForm.path ? '重新选择' : '选择文件' }}</el-button></div>
       <div class="mgrid">
-        <div class="mg"><label>文件编码</label><el-select v-model="fileForm.enc" style="width:100%">
+        <div class="mg"><label>文件编码</label><el-select v-model="fileForm.enc" style="width:100%" @change="reparse">
           <el-option label="UTF-8" value="UTF-8" /><el-option label="GBK" value="GBK" /></el-select></div>
-        <div class="mg"><label>首行为表头</label><el-select v-model="fileForm.head" style="width:100%">
+        <div class="mg"><label>首行为表头</label><el-select v-model="fileForm.head" style="width:100%" @change="reparse">
           <el-option label="是" value="1" /><el-option label="否" value="0" /></el-select></div>
       </div>
       <div class="mgrid" v-if="!editing">
@@ -226,21 +227,31 @@
           <el-option label="新建数据集" value="新建数据集" /><el-option label="追加到现有数据集" value="追加到现有数据集" />
           <el-option label="覆盖现有数据集" value="覆盖现有数据集" /></el-select></div>
         <div class="mg"><label>主键去重</label><el-select v-model="fileForm.dedup" style="width:100%">
-          <el-option label="不去重" value="" /><el-option label="按 ticket_no" value="按 ticket_no" /><el-option label="按 id 列" value="按 id 列" /></el-select></div>
+          <el-option label="不去重" value="" /><el-option label="按第一列去重" value="按第一列" /></el-select></div>
       </div>
-      <div v-if="filePicked" class="file-preview">
-        <div class="mgroup">解析预览（字段类型自动推断）</div>
+      <div class="mrow" v-if="!editing && fileForm.mode !== '新建数据集'">
+        <label>目标数据集</label>
+        <el-select v-model="fileForm.targetId" style="flex:1" placeholder="选择要追加/覆盖的数据集（仅文件导入类）">
+          <el-option v-for="d in fileDatasets" :key="d.id" :label="d.name" :value="d.id" /></el-select>
+      </div>
+      <!-- 真实解析预览（后端解析返回） -->
+      <div v-if="fileParsing" class="file-preview"><p class="mhint-block" style="margin-left:0">⏳ 正在上传并解析文件…</p></div>
+      <div v-else-if="staged" class="file-preview">
+        <div class="mgroup">解析预览（真实解析结果）</div>
         <table class="prev-table">
-          <tr><th>字段名</th><th>推断类型</th><th>示例值</th></tr>
-          <tr v-for="r in PREVIEW_ROWS" :key="r[0]"><td>{{ r[0] }}</td><td>{{ r[1] }}</td><td>{{ r[2] }}</td></tr>
+          <tr><th>字段名</th><th>推断类型</th></tr>
+          <tr v-for="f in staged.fields" :key="f.name"><td>{{ f.name }}</td><td>{{ f.type }}</td></tr>
         </table>
-        <p class="mhint-block">解析成功：42,318 行 × 9 字段 · 耗时 8.3s（演示）· 空值行 12 行将被跳过</p>
+        <table class="prev-table" style="margin-top:8px">
+          <tr><th v-for="h in staged.fields.map((f: any) => f.name)" :key="h">{{ h }}</th></tr>
+          <tr v-for="(r, i) in staged.sample" :key="i"><td v-for="h in staged.fields.map((f: any) => f.name)" :key="h">{{ r[h] }}</td></tr>
+        </table>
+        <p class="mhint-block" style="margin-left:0">解析成功：{{ staged.rowCount }} 行 × {{ staged.fields.length }} 字段 · 耗时 {{ (staged.elapsedMs / 1000).toFixed(1) }}s · 文件 {{ (staged.sizeBytes / 1024 / 1024).toFixed(1) }} MB</p>
       </div>
-      <el-progress v-if="importing" :percentage="progress" style="margin:10px 0" />
-      <p class="mhint-block" v-if="importing">正在导入：第 {{ Math.ceil(progress / 10) }} 批 / 共 10 批（每批 5000 行）…</p>
+      <p class="mhint-block" v-if="importing" style="margin-left:0">⏳ 正在写入数据库…</p>
       <template #footer>
         <el-button @click="fileDlg = false">取消</el-button>
-        <el-button type="primary" :disabled="!filePicked || importing" @click="startImport">{{ editing ? '保存' : '开始导入' }}</el-button>
+        <el-button type="primary" :disabled="!canCommit" :loading="importing" @click="startImport">{{ editing ? '保存' : '开始导入' }}</el-button>
       </template>
     </el-dialog>
   </div>
@@ -260,18 +271,6 @@ const DB_TYPES = [
   { name: 'ClickHouse', label: 'ClickHouse', port: '8123' }
 ]
 
-const PREVIEW_ROWS = [
-  ['ticket_no', '文本', 'T20261226-0031'],
-  ['gate', '文本', '东门'],
-  ['enter_time', '时间', '2026-12-26 09:14:22'],
-  ['ticket_type', '文本', '全价票'],
-  ['price', '数值(2位小数)', '10.00'],
-  ['channel', '文本', '线上购票'],
-  ['visitor_cnt', '整数', '2'],
-  ['discount', '数值(2位小数)', '0.00'],
-  ['status', '文本', '有效']
-]
-
 const sources = ref<any[]>([])
 const datasets = ref<any[]>([])
 const apiDlg = ref(false)
@@ -283,12 +282,32 @@ const editDatasetName = ref('')
 
 const apiForm = ref({ name: '', method: 'GET', fmt: 'JSON', url: '', auth: '请求头 Token', token: '', headers: '', path: 'data.list', timeout: '5s / 3 次' })
 const dbForm = ref({ name: '', dbType: 'MySQL', host: '', port: '3306', schema: '', user: '', pwd: '', extra: 'useSSL=true&characterEncoding=utf8&connectTimeout=5000', pool: 10 })
-const fileForm = ref({ name: '', path: '', enc: 'UTF-8', head: '1', mode: '新建数据集', dedup: '按 ticket_no' })
-const filePicked = ref(false)
+const fileForm = ref({ name: '', path: '', enc: 'UTF-8', head: '1', mode: '新建数据集', dedup: '', targetId: null as number | null })
+const fileInput = ref<HTMLInputElement | null>(null)
+const pickedFile = ref<File | null>(null)
+const staged = ref<any>(null)          // 后端解析结果（真实）
+const fileParsing = ref(false)
 const importing = ref(false)
-const progress = ref(0)
+const apiTesting = ref(false)
+const dbTesting = ref(false)
 const apiTest = ref({ ok: false, text: '' })
 const dbTest = ref({ ok: false, text: '' })
+
+/* 状态列真实取数状态（executor 每次取数后落库） */
+function statusOf(row: any) {
+  if (row.lastFetchOk === true) return '正常'
+  if (row.lastFetchOk === false) return '异常'
+  return '未取数'
+}
+function statusColor(row: any) {
+  if (row.lastFetchOk === true) return '#6fd88f'
+  if (row.lastFetchOk === false) return '#ff7b7b'
+  return 'var(--fg-faint)'
+}
+function statusTip(row: any) {
+  if (row.lastFetchOk == null) return '尚未执行过取数（预览或渲染后会更新）'
+  return `${row.lastFetchAt} · ${row.lastFetchMsg || ''}`
+}
 
 function typeLabel(t?: string) {
   return ({ api: 'API', db: '数据库', file: '导入' } as any)[t || 'file'] || '导入'
@@ -410,9 +429,11 @@ function openEdit(row: any) {
     dbTest.value = { ok: false, text: '' }
     dbDlg.value = true
   } else {
-    fileForm.value = { name: row.name, path: cfg.path || 'D:\\import\\（沿用原文件）', enc: cfg.enc || 'UTF-8',
-                       head: cfg.head || '1', mode: '新建数据集', dedup: '' }
-    filePicked.value = true
+    const cfgPath = cfg.path || (cfg.desc ? String(cfg.desc).split(' · ')[0] : '')
+    fileForm.value = { name: row.name, path: cfgPath || '（原始文件未记录，可重新选择）', enc: cfg.enc || 'UTF-8',
+                       head: cfg.head || '1', mode: '新建数据集', dedup: '', targetId: null }
+    pickedFile.value = null
+    staged.value = null
     fileDlg.value = true
   }
 }
@@ -426,9 +447,11 @@ async function openLineage(row: any) {
 /* 弹框关闭时清编辑态，避免影响新增 */
 function closeEdit() {
   editing.value = null
-  filePicked.value = false
+  fileParsing.value = false
   importing.value = false
-  progress.value = 0
+  apiTest.value = { ok: false, text: '' }
+  dbTest.value = { ok: false, text: '' }
+  resetFileForm()
 }
 
 async function openPreview(row: any) {
@@ -466,13 +489,23 @@ function onDbTypeChange(t: string) {
   if (hit) dbForm.value.port = hit.port
 }
 
-/* ---- API 数据源 ---- */
+/* ---- API 数据源：真实请求测试（与取数连接器同一链路） ---- */
 async function testApi() {
   if (!apiForm.value.url.trim()) return ElMessage.warning('请先填写接口地址')
-  apiTest.value = { ok: false, text: '⏳ 正在请求接口…' }
-  setTimeout(() => {
-    apiTest.value = { ok: true, text: `✓ 连接成功 · HTTP 200 · 平均响应 142ms<br>解析 <b>${apiForm.value.fmt}</b> 数据路径 <b>${apiForm.value.path || '/'}</b> 命中 320 条记录 · 推断 6 个字段` }
-  }, 800)
+  apiTesting.value = true
+  apiTest.value = { ok: false, text: '⏳ 正在真实请求接口…' }
+  try {
+    const r = await api.post('/api/datasource/test/api', {
+      method: apiForm.value.method, fmt: apiForm.value.fmt, url: apiForm.value.url.trim(),
+      auth: apiForm.value.auth, token: apiForm.value.token, headers: apiForm.value.headers, path: apiForm.value.path })
+    if (!r.ok) apiTest.value = { ok: false, text: `✗ 请求失败：${r.error}` }
+    else if (r.warn) apiTest.value = { ok: false, text: `⚠ HTTP ${r.status} · ${r.elapsedMs}ms，${r.warn}` }
+    else apiTest.value = { ok: true, text: `✓ HTTP ${r.status} · ${r.elapsedMs}ms · 命中 <b>${r.recordCount}</b> 条记录 · ${r.fieldCount} 个字段` +
+      (r.sampleFields?.length ? `<br>字段：${r.sampleFields.join('、')}` : '') }
+  } catch (e: any) {
+    apiTest.value = { ok: false, text: `✗ ${e?.message || '请求异常'}` }
+  }
+  apiTesting.value = false
 }
 
 async function saveApi() {
@@ -494,13 +527,21 @@ async function saveApi() {
   await load()
 }
 
-/* ---- 数据库连接 ---- */
+/* ---- 数据库连接：真实建立连接并执行 SELECT 1 ---- */
 async function testDb() {
   if (!dbForm.value.host.trim() || !dbForm.value.schema.trim()) return ElMessage.warning('请填写主机与数据库名')
-  dbTest.value = { ok: false, text: '⏳ 正在建立连接…' }
-  setTimeout(() => {
-    dbTest.value = { ok: true, text: `✓ 连接成功 · ${dbForm.value.dbType} · 延迟 12ms · 连接池 ${dbForm.value.pool}<br>只读权限校验通过 · 可见 3 个 schema · 17 张表（演示）` }
-  }, 1000)
+  dbTesting.value = true
+  dbTest.value = { ok: false, text: '⏳ 正在真实建立连接…' }
+  try {
+    const r = await api.post('/api/datasource/test/db', {
+      dbType: dbForm.value.dbType, host: dbForm.value.host.trim(), port: dbForm.value.port,
+      schema: dbForm.value.schema.trim(), user: dbForm.value.user, pwd: dbForm.value.pwd, extra: dbForm.value.extra })
+    if (!r.ok) dbTest.value = { ok: false, text: `✗ 连接失败：${r.error}` }
+    else dbTest.value = { ok: true, text: `✓ 连接成功 · ${dbForm.value.dbType} · ${r.elapsedMs}ms` + (r.tables != null ? ` · 可见 ${r.tables} 张表` : '') }
+  } catch (e: any) {
+    dbTest.value = { ok: false, text: `✗ ${e?.message || '连接异常'}` }
+  }
+  dbTesting.value = false
 }
 
 async function saveDb() {
@@ -523,57 +564,94 @@ async function saveDb() {
   await load()
 }
 
-/* ---- 离线导入 ---- */
-function pickFile() {
-  // 开发期演示：真实文件上传接入在导入后端化时补充（Celery 分批导入）
-  fileForm.value.path = 'D:\\import\\2026年12月客流明细.csv（18.2 MB）'
-  if (!fileForm.value.name.trim()) fileForm.value.name = '2026年12月客流明细'
-  filePicked.value = true
+/* ---- 离线导入：真实文件选择 + 上传解析 + 入库 ---- */
+const fileDatasets = computed(() => datasets.value.filter((d: any) => d.sourceType === 'file'))
+const canCommit = computed(() => {
+  if (importing.value) return false
+  if (editing.value) return true  // 编辑态允许只改名
+  if (!staged.value) return false
+  if (fileForm.value.mode !== '新建数据集' && !fileForm.value.targetId) return false
+  return true
+})
+
+function pickFile() { fileInput.value?.click() }
+
+async function parsePicked() {
+  if (!pickedFile.value) return
+  fileParsing.value = true
+  staged.value = null
+  try {
+    const fd = new FormData()
+    fd.append('file', pickedFile.value)
+    staged.value = await api.upload(
+      `/api/datasource/import/parse?enc=${encodeURIComponent(fileForm.value.enc)}&head=${fileForm.value.head}`, fd)
+    if (!staged.value?.stagedId) throw new Error('解析失败')
+  } catch (e: any) {
+    staged.value = null
+    pickedFile.value = null
+    fileForm.value.path = ''
+    ElMessage.error(e?.message || '文件解析失败')
+  }
+  fileParsing.value = false
 }
+
+async function onFileChosen(e: Event) {
+  const input = e.target as HTMLInputElement
+  const f = input.files?.[0]
+  input.value = ''  // 允许重复选择同一文件
+  if (!f) return
+  if (f.size > 200 * 1024 * 1024) return ElMessage.warning('单文件不能超过 200MB')
+  pickedFile.value = f
+  fileForm.value.path = `${f.name}（${(f.size / 1024 / 1024).toFixed(1)} MB）`
+  if (!fileForm.value.name.trim()) fileForm.value.name = f.name.replace(/\.[^.]+$/, '')
+  await parsePicked()
+}
+
+/* 编码/表头变化后自动重新解析（保持预览真实一致） */
+async function reparse() { if (pickedFile.value) await parsePicked() }
 
 async function startImport() {
   if (!fileForm.value.name.trim()) return ElMessage.warning('请填写数据集名称')
   importing.value = true
-  progress.value = 0
-  const timer = setInterval(() => {
-    progress.value = Math.min(100, progress.value + Math.round(8 + Math.random() * 14))
-    if (progress.value >= 100) {
-      clearInterval(timer)
-      finishImport()
-    }
-  }, 350)
-}
-
-async function finishImport() {
   try {
     if (editing.value) {
+      // 编辑态：只更新名称/配置；若重新选了文件则覆盖导入到原数据集
       await api.put(`/api/datasource/sources/${editing.value.sourceId}`, {
         name: fileForm.value.name.trim(),
-        config: { ...fileForm.value, desc: `${fileForm.value.path} · 已入库` }
+        config: { path: staged.value?.fileName || fileForm.value.path, enc: fileForm.value.enc,
+                  head: fileForm.value.head, desc: staged.value ? `${staged.value.fileName} · ${staged.value.rowCount} 行（真实导入）` : fileForm.value.path }
       })
-      await api.put(`/api/datasource/datasets/${editing.value.datasetId}`, { name: fileForm.value.name.trim() })
-      ElMessage.success('导入数据源已更新')
+      let msg = '导入数据源已更新'
+      if (staged.value) {
+        const r = await api.post('/api/datasource/import/commit', {
+          stagedId: staged.value.stagedId, mode: '覆盖现有数据集', targetId: editing.value.datasetId,
+          dedup: fileForm.value.dedup, enc: fileForm.value.enc, head: fileForm.value.head })
+        msg = `已覆盖导入 ${r.rows} 行（${(r.elapsedMs / 1000).toFixed(1)}s）`
+        await api.put(`/api/datasource/datasets/${editing.value.datasetId}`, { name: fileForm.value.name.trim() })
+      } else {
+        await api.put(`/api/datasource/datasets/${editing.value.datasetId}`, { name: fileForm.value.name.trim() })
+      }
+      ElMessage.success(msg)
     } else {
-      const src = await api.post('/api/datasource/sources', {
-        name: fileForm.value.name.trim(), type: 'file',
-        config: { ...fileForm.value, desc: `${fileForm.value.path} · 42,318 行` }
-      })
-      await api.post('/api/datasource/datasets', {
-        sourceId: src.id, name: fileForm.value.name.trim(),
-        query: { table: 'imported_' + Date.now() },
-        orgDimMapping: { region: '地区部', office: '代表处', country: '国家' }
-      })
-      ElMessage.success('导入完成，数据集已创建')
+      const r = await api.post('/api/datasource/import/commit', {
+        stagedId: staged.value.stagedId, name: fileForm.value.name.trim(), mode: fileForm.value.mode,
+        targetId: fileForm.value.targetId, dedup: fileForm.value.dedup,
+        enc: fileForm.value.enc, head: fileForm.value.head })
+      ElMessage.success(`导入完成：${r.rows} 行入库（${(r.elapsedMs / 1000).toFixed(1)}s）`)
     }
+    fileDlg.value = false
+    resetFileForm()
+    await load()
   } catch (e: any) {
     ElMessage.error(e?.message || '导入失败')
   }
   importing.value = false
-  fileDlg.value = false
-  editing.value = null
-  fileForm.value = { name: '', path: '', enc: 'UTF-8', head: '1', mode: '新建数据集', dedup: '按 ticket_no' }
-  filePicked.value = false
-  await load()
+}
+
+function resetFileForm() {
+  fileForm.value = { name: '', path: '', enc: 'UTF-8', head: '1', mode: '新建数据集', dedup: '', targetId: null }
+  pickedFile.value = null
+  staged.value = null
 }
 
 onMounted(async () => {
@@ -583,7 +661,7 @@ onMounted(async () => {
   const dlg = q.get('dlg')
   if (dlg === 'api') apiDlg.value = true
   if (dlg === 'db') dbDlg.value = true
-  if (dlg === 'file') { fileDlg.value = true; pickFile() }
+  if (dlg === 'file') fileDlg.value = true
   await load()
   const pid = Number(q.get('preview'))
   if (pid) { const row: any = datasets.value.find((x: any) => x.id === pid); if (row) openPreview(row) }

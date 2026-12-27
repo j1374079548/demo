@@ -25,7 +25,7 @@ def _filter_rows(rows: list[dict], mapping: dict | None, scope: dict | None) -> 
 
 
 def fetch_rows_for(db, user, dataset, params: dict | None = None) -> list[dict]:
-    """带用户的取数入口（播放器/预览统一走这里）。"""
+    """带用户的取数入口（播放器/预览统一走这里）。取数结果真实记录到数据集状态。"""
     params = params or {}
     scope = resolve_scope(db, user)
     fp_source = json.dumps({"s": scope, "p": params, "d": dataset.id}, sort_keys=True, ensure_ascii=False)
@@ -35,12 +35,25 @@ def fetch_rows_for(db, user, dataset, params: dict | None = None) -> list[dict]:
         return hit
 
     src_type = dataset.source.type if dataset.source else "file"
-    if src_type == "api":
-        rows = impl.fetch_api(dataset.source.config or {}, dataset.query or {})
-    elif src_type == "db":
-        rows = impl.fetch_db(dataset.source.config or {}, dataset.query or {})
-    else:  # file
-        rows = impl.fetch_file(dataset.id, dataset.query or {"sql": f'SELECT * FROM "ds_file_{dataset.id}"'})
+    from datetime import datetime
+    try:
+        if src_type == "api":
+            rows = impl.fetch_api(dataset.source.config or {}, dataset.query or {})
+        elif src_type == "db":
+            rows = impl.fetch_db(dataset.source.config or {}, dataset.query or {})
+        else:  # file
+            rows = impl.fetch_file(dataset.id, dataset.query or {"sql": f'SELECT * FROM "ds_file_{dataset.id}"'})
+    except Exception as e:
+        # 真实失败状态落库（预览/渲染都能看到异常标记）
+        dataset.last_fetch_ok = False
+        dataset.last_fetch_at = datetime.now().strftime("%Y-%m-%d %H:%M")
+        dataset.last_fetch_msg = str(e)[:200]
+        db.commit()
+        raise
+    dataset.last_fetch_ok = True
+    dataset.last_fetch_at = datetime.now().strftime("%Y-%m-%d %H:%M")
+    dataset.last_fetch_msg = f"{len(rows)} 行"
+    db.commit()
 
     rows = _filter_rows(rows, dataset.org_dim_mapping, scope)
     cache.set(key, rows, max(60, settings.data_expire_seconds))

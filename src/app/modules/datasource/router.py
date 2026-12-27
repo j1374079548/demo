@@ -1,4 +1,9 @@
 """datasource 域 API：数据源/数据集 CRUD + 数据取数接口。"""
+import json
+import time
+from pathlib import Path
+from uuid import uuid4
+
 from fastapi import APIRouter, Depends, UploadFile, File
 from pydantic import BaseModel
 from sqlalchemy import select
@@ -11,6 +16,8 @@ from app.modules.datasource.executor import fetch_rows_for
 from app.modules.datasource.models import Dataset, DatasetGroup, Source
 
 router = APIRouter(prefix="/api/datasource", tags=["datasource"])
+
+STAGE_DIR = Path(__file__).resolve().parents[4] / "data" / "uploads"  # 解析暂存与上传目录
 
 
 @router.get("/sources")
@@ -93,7 +100,9 @@ def list_datasets(user=Depends(get_current_user), db=Depends(get_db)):
                     "sourceType": s.type if s else None,
                     "sourceDesc": (s.config or {}).get("desc") if s else None,
                     "sourceName": s.name if s else None,
-                    "sourceConfig": (s.config or {}) if s else {}})
+                    "sourceConfig": (s.config or {}) if s else {},
+                    "lastFetchOk": d.last_fetch_ok, "lastFetchAt": d.last_fetch_at,
+                    "lastFetchMsg": d.last_fetch_msg})
     return out
 
 
@@ -192,17 +201,159 @@ def delete_dataset(dataset_id: int, user=Depends(get_current_user), db=Depends(g
     return {"ok": True, "removedComponents": len(refs)}
 
 
-@router.post("/datasets/{dataset_id}/file")
-async def upload_file(dataset_id: int, file: UploadFile = File(...), user=Depends(get_current_user), db=Depends(get_db)):
+@router.post("/test/api")
+def test_api(body: dict, user=Depends(get_current_user)):
+    """真实 HTTP 请求测试 API 连通性（与取数连接器同一链路，所见即所得）。"""
+    import httpx
+    url = str(body.get("url") or "").strip()
+    if not url:
+        raise err("BAD_REQUEST", "接口地址不能为空", 400)
+    headers = impl._norm_headers(body.get("headers"))
+    url = impl._apply_auth(url, headers, body.get("auth") or "", body.get("token") or "")
+    method = (body.get("method") or "GET").upper()
+    t0 = time.perf_counter()
+    try:
+        resp = impl._http_request(method, url, headers, 10)
+        resp.raise_for_status()
+    except Exception as e:
+        return {"ok": False, "error": f"{type(e).__name__}: {str(e)[:180]}"}
+    elapsed = int((time.perf_counter() - t0) * 1000)
+    try:
+        if str(body.get("fmt") or "").upper() == "CSV":
+            import csv as _csv
+            import io as _io
+            rows = list(_csv.DictReader(_io.StringIO(resp.text)))
+        else:
+            data = resp.json()
+            rows = impl._transform(impl._extract(data, body.get("path") or ""), "records")
+        fields = sorted({k for r in rows if isinstance(r, dict) for k in r}) if rows else []
+        return {"ok": True, "status": resp.status_code, "elapsedMs": elapsed,
+                "recordCount": len(rows), "fieldCount": len(fields), "sampleFields": fields[:10]}
+    except Exception as e:
+        return {"ok": True, "status": resp.status_code, "elapsedMs": elapsed,
+                "recordCount": 0, "fieldCount": 0, "warn": f"HTTP 已通，但数据解析失败: {str(e)[:150]}"}
+
+
+@router.post("/test/db")
+def test_db(body: dict, user=Depends(get_current_user)):
+    """真实建立数据库连接并执行 SELECT 1（驱动缺失/连接失败都如实返回）。"""
+    from sqlalchemy import create_engine, inspect, text
+    t = body.get("dbType", "MySQL")
+    t0 = time.perf_counter()
+    try:
+        engine = create_engine(impl.build_db_url(body), pool_pre_ping=True)
+        with engine.connect() as conn:
+            conn.execute(text("SELECT 1"))
+        elapsed = int((time.perf_counter() - t0) * 1000)
+    except ModuleNotFoundError as e:
+        return {"ok": False, "error": f"服务端未安装 {t} 驱动（{impl.DB_DRIVER_HINT.get(t, e.name)}），当前已支持 MySQL / PostgreSQL"}
+    except Exception as e:
+        return {"ok": False, "error": str(e)[:200]}
+    try:
+        tables = len(inspect(engine).get_table_names(schema=body.get("schema") or None))
+    except Exception:
+        tables = None
+    return {"ok": True, "elapsedMs": elapsed, "tables": tables}
+
+
+@router.post("/import/parse")
+async def import_parse(file: UploadFile = File(...), enc: str = "UTF-8", head: str = "1",
+                       user=Depends(get_current_user)):
+    """真实上传并解析文件（csv/xlsx/json），返回字段推断与样例；解析结果暂存待提交。"""
     if user.role not in ("admin", "designer"):
         raise err("FORBIDDEN", "无权限", 403)
-    content = (await file.read()).decode("utf-8-sig", errors="replace")
-    header = impl.save_file_csv(dataset_id, content)
-    d = db.get(Dataset, dataset_id)
-    if d and not d.fields:
-        d.fields = [{"name": h, "type": "string", "kind": "dim"} for h in header]
-        db.commit()
-    return {"fields": header, "rows": "stored"}
+    raw = await file.read()
+    t0 = time.perf_counter()
+    header, rows = impl.parse_file(file.filename, raw, enc, head)
+    elapsed = int((time.perf_counter() - t0) * 1000)
+    STAGE_DIR.mkdir(parents=True, exist_ok=True)
+    staged = f"stage_{uuid4().hex}.json"
+    (STAGE_DIR / staged).write_text(
+        json.dumps({"fileName": file.filename, "header": header, "rows": rows}, ensure_ascii=False),
+        encoding="utf-8")
+    fields = []
+    for i, h in enumerate(header):
+        sample = [(r[i] if i < len(r) else None) for r in rows[:50]]
+        fields.append({"name": h, "type": impl.infer_type(sample)})
+    sample = []
+    for r in rows[:5]:
+        vals = (list(r) + [""] * len(header))[: len(header)]
+        sample.append({h: str(v) for h, v in zip(header, vals)})
+    return {"stagedId": staged, "fileName": file.filename, "sizeBytes": len(raw),
+            "rowCount": len(rows), "elapsedMs": elapsed, "fields": fields, "sample": sample}
+
+
+@router.post("/import/commit")
+def import_commit(body: dict, user=Depends(get_current_user), db=Depends(get_db)):
+    """把暂存的解析结果真实入库：新建/追加/覆盖数据集（SQLite ds_file_{id} 表）。"""
+    if user.role not in ("admin", "designer"):
+        raise err("FORBIDDEN", "无权限", 403)
+    staged = str(body.get("stagedId") or "")
+    path = STAGE_DIR / staged
+    if not staged.startswith("stage_") or not path.exists():
+        raise err("NOT_FOUND", "暂存文件不存在，请重新上传解析", 404)
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    header, rows = payload["header"], payload["rows"]
+    mode = body.get("mode") or "新建数据集"
+
+    # 主键去重（真实执行）
+    dedup = str(body.get("dedup") or "").strip()
+    if dedup == "按第一列":
+        col = header[0] if header else ""
+    elif dedup.startswith("按"):
+        col = dedup[1:].strip()
+    else:
+        col = ""
+    if col and col in header:
+            idx = header.index(col)
+            seen, uniq = set(), []
+            for r in rows:
+                k = r[idx] if idx < len(r) else None
+                if k in seen:
+                    continue
+                seen.add(k)
+                uniq.append(r)
+            rows = uniq
+
+    def infer_fields():
+        out = []
+        for i, h in enumerate(header):
+            sample = [(r[i] if i < len(r) else None) for r in rows[:50]]
+            ftype = impl.infer_type(sample)
+            out.append({"name": h, "type": ftype, "kind": "mes" if ftype in ("整数", "数值") else "dim"})
+        return out
+
+    t0 = time.perf_counter()
+    if mode == "新建数据集":
+        name = str(body.get("name") or "").strip() or payload["fileName"]
+        src = Source(tenant_id=user.tenant_id, name=name, type="file",
+                     config={"path": payload["fileName"], "enc": body.get("enc") or "UTF-8",
+                             "head": body.get("head") or "1",
+                             "desc": f"{payload['fileName']} · {len(rows)} 行（真实导入）"})
+        db.add(src)
+        db.flush()
+        d = Dataset(tenant_id=user.tenant_id, source_id=src.id, name=name, fields=infer_fields(),
+                    query={"sql": "SELECT 1"}, org_dim_mapping=body.get("orgDimMapping"),
+                    group_id=body.get("groupId"))
+        db.add(d)
+        db.flush()
+        d.query = {"sql": f'SELECT * FROM "ds_file_{d.id}"'}
+    else:
+        d = db.get(Dataset, int(body.get("targetId") or 0))
+        if not d or d.tenant_id != user.tenant_id:
+            raise err("NOT_FOUND", "目标数据集不存在", 404)
+        if d.source and d.source.type != "file":
+            raise err("BAD_REQUEST", "追加/覆盖仅支持文件导入类数据集", 400)
+        have = {f["name"] for f in (d.fields or [])}
+        d.fields = (d.fields or []) + [f for f in infer_fields() if f["name"] not in have]
+    inserted = impl.ingest_rows(d.id, header, rows, mode, conn=db.connection())
+    elapsed = int((time.perf_counter() - t0) * 1000)
+    d.last_fetch_ok = True
+    d.last_fetch_at = time.strftime("%Y-%m-%d %H:%M")
+    d.last_fetch_msg = f"{len(rows)} 行（导入）"
+    db.commit()
+    path.unlink(missing_ok=True)  # 用完即删
+    return {"datasetId": d.id, "rows": inserted, "elapsedMs": elapsed}
 
 
 @router.post("/data/fetch")

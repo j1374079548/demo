@@ -94,6 +94,10 @@ def _migrate() -> None:
     with engine.begin() as conn:
         if "group_id" not in cols:
             conn.execute(text("ALTER TABLE ds_dataset ADD COLUMN group_id INTEGER"))
+        if "last_fetch_ok" not in cols:
+            conn.execute(text("ALTER TABLE ds_dataset ADD COLUMN last_fetch_ok BOOLEAN"))
+            conn.execute(text("ALTER TABLE ds_dataset ADD COLUMN last_fetch_at VARCHAR(32)"))
+            conn.execute(text("ALTER TABLE ds_dataset ADD COLUMN last_fetch_msg VARCHAR(256)"))
 
 
 def init_db() -> None:

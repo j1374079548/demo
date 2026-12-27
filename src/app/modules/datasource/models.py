@@ -1,5 +1,5 @@
 """datasource 域模型：数据源 / 数据集（架构 5）。"""
-from sqlalchemy import JSON, ForeignKey, Integer, String, Text
+from sqlalchemy import JSON, Boolean, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.db import Base
@@ -35,4 +35,8 @@ class Dataset(Base):
     org_dim_mapping: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # 架构 7.4.2
     refresh: Mapped[str] = mapped_column(String(16), default="manual")  # manual/cron/poll
     group_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)  # 所属分组，空=未分组
+    # 真实取数状态（每次实际执行取数后更新；None=从未取数）
+    last_fetch_ok: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    last_fetch_at: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    last_fetch_msg: Mapped[str | None] = mapped_column(String(256), nullable=True)
     source: Mapped["Source"] = relationship(lazy="joined", foreign_keys=source_id)
